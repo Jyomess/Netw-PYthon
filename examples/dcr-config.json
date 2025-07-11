@@ -1,0 +1,80 @@
+{
+  "properties": {
+    "dataCollectionEndpointId": "/subscriptions/{subscription-id}/resourceGroups/{resource-group}/providers/Microsoft.Insights/dataCollectionEndpoints/{dce-name}",
+    "streamDeclarations": {
+      "Custom-WebhookLogs_CL": {
+        "columns": [
+          {
+            "name": "TimeGenerated",
+            "type": "datetime"
+          },
+          {
+            "name": "Message",
+            "type": "string"
+          },
+          {
+            "name": "Level",
+            "type": "string"
+          },
+          {
+            "name": "Source",
+            "type": "string"
+          },
+          {
+            "name": "UserId",
+            "type": "string"
+          },
+          {
+            "name": "EventType",
+            "type": "string"
+          },
+          {
+            "name": "SourceIP",
+            "type": "string"
+          },
+          {
+            "name": "UserAgent",
+            "type": "string"
+          },
+          {
+            "name": "Details",
+            "type": "dynamic"
+          },
+          {
+            "name": "_IngestionTime",
+            "type": "datetime"
+          },
+          {
+            "name": "_Source",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "destinations": {
+      "logAnalytics": [
+        {
+          "workspaceResourceId": "/subscriptions/{subscription-id}/resourceGroups/{resource-group}/providers/Microsoft.OperationalInsights/workspaces/{workspace-name}",
+          "name": "sentinelWorkspace"
+        }
+      ]
+    },
+    "dataFlows": [
+      {
+        "streams": [
+          "Custom-WebhookLogs_CL"
+        ],
+        "destinations": [
+          "sentinelWorkspace"
+        ],
+        "transformKql": "source | extend TimeGenerated = todatetime(TimeGenerated)",
+        "outputStream": "Custom-WebhookLogs_CL"
+      }
+    ]
+  },
+  "location": "westus2",
+  "tags": {
+    "Environment": "Production",
+    "Purpose": "SentinelWebhookIngestion"
+  }
+}

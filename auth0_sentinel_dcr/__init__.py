@@ -36,7 +36,7 @@ AZURE_CLIENT_SECRET = os.environ.get("AZURE_CLIENT_SECRET")
 _client = None
 
 
-def _get_client() -> LogsIngestionClient:
+def _get_client(endpoint: str) -> LogsIngestionClient:
     """Create the credential and client once per worker and reuse them."""
     global _client
     if _client is None:
@@ -46,7 +46,7 @@ def _get_client() -> LogsIngestionClient:
             )
         else:
             credential = DefaultAzureCredential()
-        _client = LogsIngestionClient(endpoint=DCE_ENDPOINT, credential=credential)
+        _client = LogsIngestionClient(endpoint=endpoint, credential=credential)
     return _client
 
 
@@ -104,7 +104,9 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
     if req.method != "POST":
         return _json_response({"error": "Method not allowed."}, 405)
 
-    if not DCE_ENDPOINT or not DCR_IMMUTABLE_ID:
+    endpoint = DCE_ENDPOINT
+    rule_id = DCR_IMMUTABLE_ID
+    if not endpoint or not rule_id:
         logging.error("DCE_ENDPOINT and DCR_IMMUTABLE_ID must be set.")
         return _json_response({"error": "Function is not configured."}, 500)
 
@@ -123,7 +125,7 @@ def main(req: func.HttpRequest) -> func.HttpResponse:
 
     try:
         # upload() splits into <=1 MB gzip chunks itself and raises on failure.
-        _get_client().upload(rule_id=DCR_IMMUTABLE_ID, stream_name=STREAM_NAME, logs=events)
+        _get_client(endpoint).upload(rule_id=rule_id, stream_name=STREAM_NAME, logs=events)
     except HttpResponseError as e:
         logging.error("Logs Ingestion API rejected the upload: %s %s", e.status_code, e.message)
         # Non-2xx makes Auth0 retry the batch.

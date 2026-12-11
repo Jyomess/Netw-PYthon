@@ -6,7 +6,10 @@
       "type": "httpTrigger",
       "direction": "in",
       "name": "req",
-      "methods": ["post"]
+      "methods": [
+        "post"
+      ],
+      "route": "webhook"
     },
     {
       "type": "http",

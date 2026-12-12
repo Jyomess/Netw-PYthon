@@ -1,0 +1,95 @@
+{
+  "name": "Auth0CLConnectorDefinition",
+  "apiVersion": "2025-07-01-preview",
+  "type": "Microsoft.SecurityInsights/dataConnectorDefinitions",
+  "location": "{{location}}",
+  "kind": "Customizable",
+  "properties": {
+    "connectorUiConfig": {
+      "id": "Auth0CLConnectorDefinition",
+      "title": "Auth0 Logs (Auth0_CL)",
+      "publisher": "Custom",
+      "descriptionMarkdown": "The Auth0 data connector page tracks [Auth0](https://auth0.com/docs/api/management/v2/logs/get-logs) tenant log events that are ingested into the **Auth0_CL** custom table in this Microsoft Sentinel workspace. The connector shows as **Connected** as soon as records arrive in **Auth0_CL** within the last 7 days, and the chart below shows how much data has been received.",
+      "graphQueries": [
+        {
+          "metricName": "Total logs received",
+          "legend": "Auth0_CL",
+          "baseQuery": "Auth0_CL"
+        }
+      ],
+      "sampleQueries": [
+        {
+          "description": "All Auth0 logs",
+          "query": "Auth0_CL\n| sort by TimeGenerated desc"
+        },
+        {
+          "description": "Get sample of 10 Auth0 logs",
+          "query": "Auth0_CL\n| take 10"
+        },
+        {
+          "description": "Auth0 log volume per hour (last 24 hours)",
+          "query": "Auth0_CL\n| where TimeGenerated > ago(24h)\n| summarize count() by bin(TimeGenerated, 1h)\n| render timechart"
+        }
+      ],
+      "dataTypes": [
+        {
+          "name": "Auth0_CL",
+          "lastDataReceivedQuery": "Auth0_CL\n| where TimeGenerated > ago(12h)\n| summarize Time = max(TimeGenerated)\n| where isnotempty(Time)"
+        }
+      ],
+      "connectivityCriteria": [
+        {
+          "type": "IsConnectedQuery",
+          "value": [
+            "Auth0_CL\n| where TimeGenerated > ago(7d)\n| summarize LastLogReceived = max(TimeGenerated)\n| project IsConnected = LastLogReceived > ago(7d)"
+          ]
+        }
+      ],
+      "availability": {
+        "isPreview": false,
+        "status": 1
+      },
+      "permissions": {
+        "resourceProvider": [
+          {
+            "provider": "Microsoft.OperationalInsights/workspaces",
+            "permissionsDisplayText": "Read permissions on the workspace are required.",
+            "providerDisplayName": "Workspace",
+            "scope": "Workspace",
+            "requiredPermissions": {
+              "write": false,
+              "read": true,
+              "delete": false,
+              "action": false
+            }
+          }
+        ],
+        "customs": [
+          {
+            "name": "Auth0_CL table",
+            "description": "Auth0 log events must already be ingested into the **Auth0_CL** custom table of this workspace (for example by an Azure Function, Logic App, or the Logs Ingestion API with a Data Collection Rule)."
+          }
+        ]
+      },
+      "instructionSteps": [
+        {
+          "title": "1. Ingest Auth0 logs into the Auth0_CL table",
+          "description": "This connector page does not collect data itself; it monitors the **Auth0_CL** table.\n\nMake sure your Auth0 ingestion pipeline (Azure Function, Logic App, Logs Ingestion API / DCR, or another collector) writes Auth0 log events to the **Auth0_CL** custom table in this workspace. Auth0 logs are read from the Auth0 Management API by a Machine-to-Machine application authorized for **read:logs** and **read:logs_users**."
+        },
+        {
+          "title": "2. Verify data is arriving",
+          "description": "Run the following query in **Logs**. When it returns rows, this connector shows as **Connected** and the *Last data received* time is updated.",
+          "instructions": [
+            {
+              "type": "CopyableLabel",
+              "parameters": {
+                "label": "Verification query",
+                "value": "Auth0_CL | where TimeGenerated > ago(1d) | take 10"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

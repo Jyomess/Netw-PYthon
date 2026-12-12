@@ -9,7 +9,7 @@
       "id": "Auth0CLConnectorDefinition",
       "title": "Auth0 Logs (Auth0_CL)",
       "publisher": "Custom",
-      "descriptionMarkdown": "The Auth0 data connector page tracks [Auth0](https://auth0.com/docs/api/management/v2/logs/get-logs) tenant log events that are ingested into the **Auth0_CL** custom table in this Microsoft Sentinel workspace. The connector shows as **Connected** as soon as records arrive in **Auth0_CL** within the last 7 days, and the chart below shows how much data has been received.",
+      "descriptionMarkdown": "The Auth0 data connector page tracks [Auth0](https://auth0.com/docs/customize/log-streams) tenant log events ingested into the **Auth0_CL** custom table in this Microsoft Sentinel workspace.\n\n**Current ingestion pipeline:** Auth0 **Log Streams** pushes events to a **Custom Webhook** that points at **Auth0Streams**, a Python Flask app hosted on **Azure App Service (Web App, Linux)**. The app receives the events at `POST /webhook`, checks the webhook authorization token, and forwards them to the **Logs Ingestion API** through a Data Collection Rule (stream `Custom-Auth0_CL`) into the **Auth0_CL** table.\n\n`Auth0 tenant (Log Stream: Custom Webhook)` \u2192 `Auth0Streams Web App (/webhook)` \u2192 `DCE / DCR (Custom-Auth0_CL)` \u2192 `Auth0_CL`\n\nThe connector shows as **Connected** when records have arrived in **Auth0_CL** within the last 7 days.",
       "graphQueries": [
         {
           "metricName": "Total logs received",
@@ -66,19 +66,78 @@
         ],
         "customs": [
           {
-            "name": "Auth0_CL table",
-            "description": "Auth0 log events must already be ingested into the **Auth0_CL** custom table of this workspace (for example by an Azure Function, Logic App, or the Logs Ingestion API with a Data Collection Rule)."
+            "name": "Auth0Streams Web App",
+            "description": "The **Auth0Streams** Azure App Service Web App (Python, Flask, run by gunicorn) must be running and reachable over HTTPS from Auth0. Its identity (system-assigned managed identity, or a service principal set in app settings) needs the **Monitoring Metrics Publisher** role on the Data Collection Rule."
+          },
+          {
+            "name": "Data Collection Rule and Auth0_CL table",
+            "description": "A Data Collection Rule (and Data Collection Endpoint, or the DCR's own ingestion endpoint) that declares the stream **Custom-Auth0_CL** and sends it to the **Auth0_CL** table in this workspace."
+          },
+          {
+            "name": "Auth0 Log Streams",
+            "description": "Permission in the Auth0 Dashboard to create and manage **Log Streams** (Monitoring > Streams) for the tenant."
           }
         ]
       },
       "instructionSteps": [
         {
-          "title": "1. Ingest Auth0 logs into the Auth0_CL table",
-          "description": "This connector page does not collect data itself; it monitors the **Auth0_CL** table.\n\nMake sure your Auth0 ingestion pipeline (Azure Function, Logic App, Logs Ingestion API / DCR, or another collector) writes Auth0 log events to the **Auth0_CL** custom table in this workspace. Auth0 logs are read from the Auth0 Management API by a Machine-to-Machine application authorized for **read:logs** and **read:logs_users**."
+          "title": "1. Auth0Streams Web App (Azure App Service)",
+          "description": "The **Auth0Streams** Web App runs the Flask app `app.py` with the startup command:\n\n`gunicorn --bind=0.0.0.0:8000 --timeout 120 app:app`\n\n**Endpoints**\n- `GET /`: health check, returns `{\"status\": \"ok\"}`.\n- `POST /webhook`: receives Auth0 log events.\n\nThe app accepts every Auth0 content format (JSON Array, JSON Lines, JSON Object, and a `{\"logs\": [...]}` wrapper). For each event it takes the `data` object and keeps its `log_id`. It then uploads the events to the DCR stream; the SDK splits uploads into gzip chunks of 1 MB or less.\n\n**Responses**: `200` events forwarded, `400` invalid or empty payload, `401` wrong or missing token, `500` app not configured or unexpected error, `502` Logs Ingestion API rejected the upload. Any non-2xx response makes Auth0 retry the batch.\n\n**Application settings** (Web App > Settings > Environment variables):",
+          "instructions": [
+            {
+              "type": "CopyableLabel",
+              "parameters": {
+                "label": "DCE_ENDPOINT (logs ingestion endpoint: the DCE URL or the DCR's own endpoint)",
+                "value": "https://<dce-name>.<region>.ingest.monitor.azure.com"
+              }
+            },
+            {
+              "type": "CopyableLabel",
+              "parameters": {
+                "label": "DCR_IMMUTABLE_ID (immutable ID of the DCR)",
+                "value": "dcr-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+              }
+            },
+            {
+              "type": "CopyableLabel",
+              "parameters": {
+                "label": "STREAM_NAME (stream declared in the DCR, default shown)",
+                "value": "Custom-Auth0_CL"
+              }
+            },
+            {
+              "type": "CopyableLabel",
+              "parameters": {
+                "label": "AUTH0_WEBHOOK_TOKEN (optional, must match the Authorization Token on the Auth0 stream; if unset, no check is made)",
+                "value": "<shared-secret>"
+              }
+            },
+            {
+              "type": "InfoMessage",
+              "parameters": {
+                "text": "Authentication to Azure Monitor: if AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET are all set, the app uses that service principal; otherwise it uses the Web App's managed identity (DefaultAzureCredential). The identity needs the Monitoring Metrics Publisher role on the DCR.",
+                "visible": true,
+                "inline": true
+              }
+            }
+          ]
         },
         {
-          "title": "2. Verify data is arriving",
-          "description": "Run the following query in **Logs**. When it returns rows, this connector shows as **Connected** and the *Last data received* time is updated.",
+          "title": "2. Auth0 custom webhook (Log Stream)",
+          "description": "In the Auth0 Dashboard, go to **Monitoring > Streams > Create Stream > Custom Webhook** and configure:\n\n- **Payload URL**: the Auth0Streams `/webhook` URL (below; use the Web App's default domain or custom domain).\n- **Authorization Token**: the same value as the `AUTH0_WEBHOOK_TOKEN` app setting. Auth0 sends it in the `Authorization` header; the app accepts it with or without a `Bearer ` prefix.\n- **Content Type**: `application/json`.\n- **Content Format**: JSON Array, JSON Lines or JSON Object (all are supported).\n\nSave the stream and check that its status in Auth0 is **Active**. If Auth0 reports delivery errors, check the Web App's **Log stream** in the Azure portal for the matching warning or error.",
+          "instructions": [
+            {
+              "type": "CopyableLabel",
+              "parameters": {
+                "label": "Payload URL",
+                "value": "https://<auth0streams-default-domain>.azurewebsites.net/webhook"
+              }
+            }
+          ]
+        },
+        {
+          "title": "3. Verify data is arriving in Auth0_CL",
+          "description": "Run the following query in **Logs**. When it returns rows, this connector shows as **Connected** and the *Last data received* time is updated. Each successful batch is also logged by the Web App as `Forwarded <n> Auth0 events to stream Custom-Auth0_CL.`",
           "instructions": [
             {
               "type": "CopyableLabel",

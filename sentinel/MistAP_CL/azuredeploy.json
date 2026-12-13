@@ -1,0 +1,208 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Microsoft Sentinel data connector definition that tracks the MistAP_CL table, fed by a Juniper Mist webhook to a Python Flask app on Azure App Service."
+  },
+  "parameters": {
+    "workspace": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Log Analytics workspace with Microsoft Sentinel enabled."
+      }
+    },
+    "workspace-location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region of the Log Analytics workspace."
+      }
+    },
+    "webAppHostName": {
+      "type": "string",
+      "defaultValue": "<web-app-default-domain>.azurewebsites.net",
+      "metadata": {
+        "description": "Host name of the App Service Web App that receives the Mist webhook (shown on the connector page)."
+      }
+    },
+    "dceEndpoint": {
+      "type": "string",
+      "defaultValue": "https://<dce-name>.<region>.ingest.monitor.azure.com",
+      "metadata": {
+        "description": "Logs ingestion endpoint used by the Web App (shown on the connector page)."
+      }
+    },
+    "dcrImmutableId": {
+      "type": "string",
+      "defaultValue": "dcr-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "metadata": {
+        "description": "Immutable ID of the DCR used by the Web App (shown on the connector page)."
+      }
+    }
+  },
+  "variables": {
+    "connectorDefinitionName": "MistAPConnectorDefinition"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/dataConnectorDefinitions",
+      "apiVersion": "2025-07-01-preview",
+      "name": "[concat(parameters('workspace'), '/Microsoft.SecurityInsights/', variables('connectorDefinitionName'))]",
+      "location": "[parameters('workspace-location')]",
+      "kind": "Customizable",
+      "properties": {
+        "connectorUiConfig": {
+          "id": "MistAPConnectorDefinition",
+          "title": "Juniper Mist Access Points (MistAP_CL)",
+          "publisher": "Custom",
+          "descriptionMarkdown": "The Juniper Mist data connector page tracks Mist access point (AP) events ingested into the **MistAP_CL** custom table in this Microsoft Sentinel workspace.\n\n**Ingestion pipeline:** a Juniper Mist **webhook** pushes events to a Python **Flask** app hosted on **Azure App Service (Web App, Linux)**. The app receives the events at `POST /webhook`, verifies the webhook secret, and forwards the events to the **Logs Ingestion API** through a Data Collection Rule (stream `Custom-MistAP_CL`) into the **MistAP_CL** table.\n\n`Juniper Mist (Webhook)` → `Flask Web App on App Service (/webhook)` → `DCE / DCR (Custom-MistAP_CL)` → `MistAP_CL`\n\nThe connector shows as **Connected** when records have arrived in **MistAP_CL** within the last 7 days.",
+          "graphQueries": [
+            {
+              "metricName": "Total events received",
+              "legend": "MistAP_CL",
+              "baseQuery": "MistAP_CL"
+            }
+          ],
+          "sampleQueries": [
+            {
+              "description": "All Mist AP events",
+              "query": "MistAP_CL\n| sort by TimeGenerated desc"
+            },
+            {
+              "description": "Get sample of 10 Mist AP events",
+              "query": "MistAP_CL\n| take 10"
+            },
+            {
+              "description": "Mist AP event volume per hour (last 24 hours)",
+              "query": "MistAP_CL\n| where TimeGenerated > ago(24h)\n| summarize count() by bin(TimeGenerated, 1h)\n| render timechart"
+            }
+          ],
+          "dataTypes": [
+            {
+              "name": "MistAP_CL",
+              "lastDataReceivedQuery": "MistAP_CL\n| where TimeGenerated > ago(12h)\n| summarize Time = max(TimeGenerated)\n| where isnotempty(Time)"
+            }
+          ],
+          "connectivityCriteria": [
+            {
+              "type": "IsConnectedQuery",
+              "value": [
+                "MistAP_CL\n| where TimeGenerated > ago(7d)\n| summarize LastLogReceived = max(TimeGenerated)\n| project IsConnected = LastLogReceived > ago(7d)"
+              ]
+            }
+          ],
+          "availability": {
+            "isPreview": false,
+            "status": 1
+          },
+          "permissions": {
+            "resourceProvider": [
+              {
+                "provider": "Microsoft.OperationalInsights/workspaces",
+                "permissionsDisplayText": "Read permissions on the workspace are required.",
+                "providerDisplayName": "Workspace",
+                "scope": "Workspace",
+                "requiredPermissions": {
+                  "write": false,
+                  "read": true,
+                  "delete": false,
+                  "action": false
+                }
+              }
+            ],
+            "customs": [
+              {
+                "name": "Mist webhook Web App",
+                "description": "The Python Flask Web App on Azure App Service must be running and reachable over HTTPS from Juniper Mist. Its identity (system-assigned managed identity, or a service principal set in app settings) needs the **Monitoring Metrics Publisher** role on the Data Collection Rule."
+              },
+              {
+                "name": "Data Collection Rule and MistAP_CL table",
+                "description": "A Data Collection Rule (and Data Collection Endpoint, or the DCR's own ingestion endpoint) that declares the stream **Custom-MistAP_CL** and sends it to the **MistAP_CL** table in this workspace."
+              },
+              {
+                "name": "Juniper Mist webhooks",
+                "description": "An **Org Admin** (or Site Admin, for site-level webhooks) role in the Juniper Mist portal, to create and manage webhooks."
+              }
+            ]
+          },
+          "instructionSteps": [
+            {
+              "title": "1. Mist webhook Web App (Azure App Service)",
+              "description": "The Python Flask app runs on an Azure App Service Web App (Linux), started by gunicorn, for example:\n\n`gunicorn --bind=0.0.0.0:8000 --timeout 120 app:app`\n\n**Endpoints**\n- `GET /`: health check.\n- `POST /webhook`: receives Juniper Mist webhook deliveries. Mist sends `{\"topic\": \"...\", \"events\": [ ... ]}`; the app forwards the events to the DCR stream.\n\nA non-2xx response makes Mist treat the delivery as failed.\n\n**Application settings** (Web App > Settings > Environment variables):",
+              "instructions": [
+                {
+                  "type": "CopyableLabel",
+                  "parameters": {
+                    "label": "DCE_ENDPOINT (logs ingestion endpoint: the DCE URL or the DCR's own endpoint)",
+                    "value": "[parameters('dceEndpoint')]"
+                  }
+                },
+                {
+                  "type": "CopyableLabel",
+                  "parameters": {
+                    "label": "DCR_IMMUTABLE_ID (immutable ID of the DCR)",
+                    "value": "[parameters('dcrImmutableId')]"
+                  }
+                },
+                {
+                  "type": "CopyableLabel",
+                  "parameters": {
+                    "label": "STREAM_NAME (stream declared in the DCR)",
+                    "value": "Custom-MistAP_CL"
+                  }
+                },
+                {
+                  "type": "CopyableLabel",
+                  "parameters": {
+                    "label": "MIST_WEBHOOK_SECRET (must match the Secret on the Mist webhook)",
+                    "value": "<shared-secret>"
+                  }
+                },
+                {
+                  "type": "InfoMessage",
+                  "parameters": {
+                    "text": "Authentication to Azure Monitor: use the Web App's managed identity, or set AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET for a service principal. The identity needs the Monitoring Metrics Publisher role on the DCR.",
+                    "visible": true,
+                    "inline": true
+                  }
+                }
+              ]
+            },
+            {
+              "title": "2. Juniper Mist webhook",
+              "description": "In the Juniper Mist portal, go to **Organization > Settings > Webhooks** (or **Site > Site Configuration > Webhooks** for a single site), select **Add Webhook** and configure:\n\n- **Name**: e.g. `Sentinel-MistAP`.\n- **URL**: the Web App's `/webhook` URL (below).\n- **Secret**: the same value as the `MIST_WEBHOOK_SECRET` app setting. Mist signs each delivery with it in the `X-Mist-Signature-v2` header (HMAC-SHA256 of the body).\n- **Topics**: the access point topics to forward, for example **device-events**, **device-updowns** and **alarms**.\n- **Enabled**: on.\n\nSave the webhook. If deliveries fail, check the Web App's **Log stream** in the Azure portal for the matching warning or error.",
+              "instructions": [
+                {
+                  "type": "CopyableLabel",
+                  "parameters": {
+                    "label": "Webhook URL",
+                    "value": "[concat('https://', parameters('webAppHostName'), '/webhook')]"
+                  }
+                }
+              ]
+            },
+            {
+              "title": "3. Verify data is arriving in MistAP_CL",
+              "description": "Run the following query in **Logs**. When it returns rows, this connector shows as **Connected** and the *Last data received* time is updated.",
+              "instructions": [
+                {
+                  "type": "CopyableLabel",
+                  "parameters": {
+                    "label": "Verification query",
+                    "value": "MistAP_CL | where TimeGenerated > ago(1d) | take 10"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "connectorDefinitionId": {
+      "type": "string",
+      "value": "[resourceId('Microsoft.OperationalInsights/workspaces/providers/dataConnectorDefinitions', parameters('workspace'), 'Microsoft.SecurityInsights', variables('connectorDefinitionName'))]"
+    }
+  }
+}
